@@ -3,15 +3,16 @@ import requests
 import os
 import sys
 import logging
-import asyncio
 import threading
 import random
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.append(os.getcwd())
 
-# Import Service Logic
-from app_ai.service.processing_service import process_image, ProcessingOptions
+# The AI models load on first import of processing_service, which happens inside
+# main() after we report BOOTING, so an import/model failure is reported as FAILED
+# instead of leaving the worker silently stuck in PENDING.
+from app_ai.worker.job_runner import run_job
 
 # --- Setup Verbose Logging ---
 logging.basicConfig(
@@ -32,6 +33,10 @@ except KeyError as e:
     sys.exit(1)
 
 shutdown_event = threading.Event()
+# One permit per processing thread. We only poll for a new job when a thread is
+# free; otherwise claimed jobs would sit in the executor's backlog, invisible to
+# other workers, while their users wait.
+free_slots = threading.BoundedSemaphore(MAX_THREADS)
 
 def notify_fleet_manager(status: str, error: str = None):
     """Updates the worker status in the DB via the registration endpoint."""
@@ -58,61 +63,19 @@ def notify_fleet_manager(status: str, error: str = None):
         logger.error(f"LifeCycle: Error notifying fleet: {e}")
 
 def thread_done_callback(future):
-    """Reveals exceptions that happen inside threads."""
+    """Reveals exceptions that happen inside threads and frees the slot."""
     try:
         future.result()
     except Exception as e:
         logger.critical(f"THREAD-CRASH: A processing thread died! Error: {e}", exc_info=True)
+    finally:
+        free_slots.release()
 
 def process_single_job(job_data: dict):
     """Processes a single colorization/upscale job."""
-    job_id = job_data["job_id"]
-    headers = {"Authorization": f"Bearer {SECRET}"}
-    rid = f"JOB-{job_id[:8]}"
-
     # Rename current thread for better logs
-    threading.current_thread().name = f"Worker-{job_id[:4]}"
-    logger.info(f"Starting job {job_id}")
-
-    try:
-        # 1. Download
-        logger.info(f"Downloading image from GCS...")
-        img_resp = requests.get(job_data["input_url"], timeout=45)
-        img_resp.raise_for_status()
-
-        # 2. Process AI
-        logger.info(f"Executing AI Pipeline for {rid}...")
-        result_bytes, width, height = asyncio.run(
-            process_image(img_resp.content, ProcessingOptions(**job_data["options"]), rid)
-        )
-
-        # 3. Upload Result
-        logger.info(f"Uploading result to GCS...")
-        upload_resp = requests.put(
-            job_data["upload_url"],
-            data=result_bytes,
-            headers={"Content-Type": "image/png"},
-            timeout=90
-        )
-        upload_resp.raise_for_status()
-
-        # 4. Complete
-        requests.post(f"{API_URL}/complete", json={
-            "job_id": job_id, "worker_id": WORKER_ID, "status": "success",
-            "meta": {"width": width, "height": height,
-                     "upscale_applied": job_data["options"].get("apply_upscale", False)}
-        }, headers=headers, timeout=15)
-
-        logger.info(f"DONE: Job {job_id} finalized.")
-
-    except Exception as e:
-        logger.error(f"FAILED: Job {job_id} | Error: {e}")
-        try:
-            requests.post(f"{API_URL}/complete", json={
-                "job_id": job_id, "worker_id": WORKER_ID, "status": "failed", "error": str(e)
-            }, headers=headers, timeout=15)
-        except:
-            pass
+    threading.current_thread().name = f"Worker-{job_data['job_id'][:4]}"
+    run_job(job_data, API_URL, SECRET, WORKER_ID)
 
 def main():
     threading.current_thread().name = "Main-Loop"
@@ -154,6 +117,10 @@ def main():
         last_job_time = time.monotonic()
 
         while not shutdown_event.is_set():
+            # Wait for a free processing thread before asking for more work
+            if not free_slots.acquire(timeout=1):
+                continue
+            slot_handed_off = False
             try:
                 resp = requests.post(
                     f"{API_URL}/poll",
@@ -184,10 +151,14 @@ def main():
                     job = data["job"]
                     logger.info(f"Dispatched Job: {job['job_id']}")
                     future = executor.submit(process_single_job, job)
+                    slot_handed_off = True  # released by thread_done_callback
                     future.add_done_callback(thread_done_callback)
 
                     # Reset idle timer because we just took work
                     last_job_time = time.monotonic()
+                    # Poll again right away: during a burst the next job can go
+                    # straight to the next free thread.
+                    continue
 
                 # --- Adaptive Idle Sleep Calculation ---
                 now = time.monotonic()
@@ -218,6 +189,10 @@ def main():
                     error_message = f"Unexpected Failure: {str(e)}"
                     break
                 time.sleep(10)
+
+            finally:
+                if not slot_handed_off:
+                    free_slots.release()
 
     # 4. Final Cleanup Report
     if clean_exit:

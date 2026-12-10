@@ -6,3 +6,7 @@ app_ai.egg-info
 htmlcov
 .cache
 .venv
+# Model weights are copied in for Docker builds / Kaggle runs; never commit them.
+app_ai/ai/networks/generator.zip
+app_ai/ai/networks/archive/
+*.ckpt

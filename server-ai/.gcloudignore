@@ -1,0 +1,11 @@
+# Cloud Build source upload for the RunPod worker image.
+# Deliberately does NOT exclude app_ai/ai/networks/generator.zip: the image needs the weights.
+.gcloudignore
+.git
+**/__pycache__/
+*.pyc
+*.ckpt
+app_ai/configuration/envs/
+app_ai/ai/input/
+app_ai/ai/output/
+app_ai/ai/networks/archive/

@@ -26,8 +26,7 @@ def process_image(image_path, output_folder, colorizer, upscaler, denoiser, conf
 
     if config.colorize:
         print(f"[*] Colorizing {image_name}...")
-        colorizer.set_image((image.astype('float32') / 255), config.colorized_image_size)
-        image = colorizer.colorize()
+        image = colorizer.colorize_image((image.astype('float32') / 255), config.colorized_image_size)
 
     if config.upscale:
         print(f"[*] Upscaling {image_name} by {config.upscale_factor}x...")

@@ -1,9 +1,11 @@
+import contextlib
 import importlib
 import pickle
 import sys
 
 import torch
 import numpy as np
+import cv2
 
 from .networks.RRDBNet import Upscaler as ESRUpscaler
 from .networks.aura_sr import Upscaler as GigaUpscaler, upscale_4x
@@ -26,6 +28,8 @@ class LegacyUnpickler(pickle.Unpickler):
 
 
 class MangaUpscaler:
+    NATIVE_SCALE = 4
+
     def __init__(self, config):
         if config.device == 'cuda' and not torch.cuda.is_available():
             print("[-] CUDA not available, using CPU.")
@@ -35,6 +39,7 @@ class MangaUpscaler:
 
         self.tile_size = config.upscaler_tile_size
         self.tile_pad = config.tile_pad
+        self.use_fp16 = bool(getattr(config, 'use_fp16', False)) and self.device == 'cuda'
 
         if config.upscaler_type == 'GigaGAN':
             self.model = GigaUpscaler().to(self.device)
@@ -57,22 +62,35 @@ class MangaUpscaler:
 
         self.model = self.model.eval()
 
+    def _autocast(self):
+        if self.use_fp16:
+            return torch.autocast(device_type='cuda', dtype=torch.float16)
+        return contextlib.nullcontext()
+
     def upscale(self, image, scale):
+        """
+        Upscales an HWC float32 [0, 1] RGB image. Both networks are native x4;
+        for scale=2 the x4 result is downsampled (previously the tile code
+        assumed the network itself output x2, which garbled the image).
+        """
         if image.shape[2] == 4:
             image = image[:, :, :3]  # Discard the alpha channel
 
-        with torch.no_grad():
+        with torch.inference_mode():
             if isinstance(self.model, GigaUpscaler):
                 result = upscale_4x(image, self.model)
             else:
-                img_tensor = torch.from_numpy(image).to(self.device)
-                result = img_tensor.permute(2, 0, 1).unsqueeze(0)
-                if self.tile_size > 0:
-                    result = tile_process(self.model, result.detach(), scale, self.tile_size, self.tile_pad)
-                else:
-                    result = self.model(result.detach())
-                result = result.data.squeeze().float().cpu().clamp_(0, 1).numpy()
-                result = np.transpose(result[[2, 1, 0], :, :], (1, 2, 0))
-                result = (result * 255.0).round().astype(np.uint8)
-                result = result[:, :, ::-1]
-            return result
+                img_tensor = torch.from_numpy(np.ascontiguousarray(image)).to(self.device)
+                x = img_tensor.permute(2, 0, 1).unsqueeze(0)
+                with self._autocast():
+                    if self.tile_size > 0:
+                        out = tile_process(self.model, x, self.NATIVE_SCALE, self.tile_size, self.tile_pad)
+                    else:
+                        out = self.model(x)
+                out = out.squeeze(0).float().clamp_(0, 1)
+                result = (out.permute(1, 2, 0) * 255.0).round_().to(torch.uint8).cpu().numpy()
+
+        if scale != self.NATIVE_SCALE:
+            h, w = image.shape[0] * scale, image.shape[1] * scale
+            result = cv2.resize(np.asarray(result), (w, h), interpolation=cv2.INTER_AREA)
+        return result

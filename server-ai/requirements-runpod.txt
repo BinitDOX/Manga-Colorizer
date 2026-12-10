@@ -1,0 +1,9 @@
+# torch / torchvision come from the base image (pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime)
+runpod>=1.7,<2
+numpy<2.0
+opencv-python-headless<4.11
+Pillow
+einops
+pydantic>=2
+pydantic-settings>=2
+requests

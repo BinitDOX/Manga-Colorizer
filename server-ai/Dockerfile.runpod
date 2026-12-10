@@ -1,0 +1,27 @@
+# RunPod Serverless burst worker image.
+#
+# Build (from server-ai/), with the colorizer weights copied in first:
+#   cp <path>/generator.zip app_ai/ai/networks/generator.zip
+#   docker build -f Dockerfile.runpod -t <registry>/mcp-runpod-worker:<tag> .
+#
+# The weights are baked into the image so cold starts don't download anything.
+# CUDA *runtime* base (not devel): much smaller image, faster RunPod cold starts.
+FROM pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    ENVIRONMENT=production \
+    DEVICE=cuda
+
+WORKDIR /app
+
+COPY requirements-runpod.txt .
+RUN pip install --no-cache-dir -r requirements-runpod.txt
+
+COPY app_ai ./app_ai
+COPY runpod_handler.py .
+
+RUN test -f app_ai/ai/networks/generator.zip \
+    || (echo "ERROR: app_ai/ai/networks/generator.zip missing (copy the colorizer weights in before building)" && exit 1)
+
+CMD ["python", "-u", "runpod_handler.py"]

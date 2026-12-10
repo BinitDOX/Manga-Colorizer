@@ -1,0 +1,7 @@
+**/__pycache__
+**/*.pyc
+**/.env*
+app_ai/configuration/envs
+app_ai/ai/input
+app_ai/ai/output
+*.ckpt

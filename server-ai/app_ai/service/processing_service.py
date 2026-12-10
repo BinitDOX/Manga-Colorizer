@@ -44,14 +44,15 @@ class AIModels:
                 logger.info(f"Loading Colorizer model from {settings.COLORIZER_PATH}...")
                 colorizer_config = type('ColorizerConfig', (object,),
                                         {'device': settings.DEVICE, 'colorizer_tile_size': settings.COLORIZER_TILE_SIZE,
-                                         'tile_pad': settings.TILE_PAD, 'colorizer_path': settings.COLORIZER_PATH})()
+                                         'tile_pad': settings.TILE_PAD, 'colorizer_path': settings.COLORIZER_PATH,
+                                         'use_fp16': settings.USE_FP16})()
                 self.colorizer = MangaColorizator(colorizer_config)
             if settings.UPSCALE_ENABLED:
                 logger.info(f"Loading Upscaler model from {settings.UPSCALER_PATH}...")
                 upscaler_config = type('UpscalerConfig', (object,),
                                        {'device': settings.DEVICE, 'upscaler_tile_size': settings.UPSCALER_TILE_SIZE,
                                         'tile_pad': settings.TILE_PAD, 'upscaler_path': settings.UPSCALER_PATH,
-                                        'upscaler_type': settings.UPSCALER_TYPE})()
+                                        'upscaler_type': settings.UPSCALER_TYPE, 'use_fp16': settings.USE_FP16})()
                 self.upscaler = MangaUpscaler(upscaler_config)
             if settings.DENOISE_ENABLED:
                 logger.info("Initializing Denoiser...")
@@ -102,8 +103,8 @@ class ImageProcessor:
     def _colorize_image(self, image: np.ndarray) -> np.ndarray:
         start_time = time.time()
         # Convert image to (0-1) float32 for the colorizer
-        self.colorizer.set_image((image.astype('float32') / 255), settings.COLORIZED_IMAGE_SIZE)
-        colorized_image = self.colorizer.colorize()
+        colorized_image = self.colorizer.colorize_image((image.astype('float32') / 255),
+                                                        settings.COLORIZED_IMAGE_SIZE)
         elapsed_time = time.time() - start_time
         logger.info(
             f"[{self.rid}] Colorized image {[*image.shape]} -> {[*colorized_image.shape]} "
