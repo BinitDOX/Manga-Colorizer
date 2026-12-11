@@ -4,6 +4,7 @@ import os
 import PIL.Image as Image
 import numpy as np
 from utility.utils import distance_from_grayscale, save_image, clear_torch_cache
+from utility.image_io import to_rgb8
 
 from ai.colorizator import MangaColorizator
 from ai.denoisator import MangaDenoiser
@@ -12,7 +13,7 @@ from ai.upscalator import MangaUpscaler
 
 def process_image(image_path, output_folder, colorizer, upscaler, denoiser, config):
     image_name = os.path.basename(image_path)
-    image = Image.open(image_path).convert("RGB")
+    image = to_rgb8(Image.open(image_path))
     image = np.array(image)
 
     coloredness = distance_from_grayscale(image)

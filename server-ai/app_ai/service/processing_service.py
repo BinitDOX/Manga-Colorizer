@@ -12,6 +12,7 @@ from app_ai.ai.denoisator import MangaDenoiser
 from app_ai.ai.upscalator import MangaUpscaler
 from app_ai.exception.processing_exceptions import InvalidImageError, ImageProcessingError
 from app_ai.configuration.config import settings
+from app_ai.utility.image_io import to_rgb8
 
 logger = logging.getLogger(settings.PROJECT_NAME)
 
@@ -154,7 +155,8 @@ async def process_image(
     # 1. Load and Prepare Image
     try:
         img_io = io.BytesIO(image_bytes)
-        pil_image = Image.open(img_io).convert("RGB")
+        # to_rgb8: 16-bit/float/transparent images are scaled/composited correctly.
+        pil_image = to_rgb8(Image.open(img_io))
         original_image_np = np.array(pil_image)
 
         # Check for pre-colored images
